@@ -1,22 +1,44 @@
 services:
+  db:
+    image: postgres:16
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   fast_web:
     build: .
-    command: uvicorn main:auto_app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*'
+    restart: always
+    command: sh -c "alembic upgrade head && uvicorn main:auto_app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*'"
     env_file: .env
     environment:
-      DATABASE_URL: sqlite:////app/data/auto_salon.db
       MEDIA_DIR: /app/media
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
     volumes:
-      - ./data:/app/data
       - ./media:/app/media
     expose:
       - "8000"
+    depends_on:
+      db:
+        condition: service_healthy
 
   nginx:
     build: ./nginx
+    restart: always
     ports:
       - "80:80"
     volumes:
       - ./media:/app/media:ro
     depends_on:
       - fast_web
+
+volumes:
+  pgdata:

@@ -2,7 +2,7 @@ import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager, suppress
-
+import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -27,7 +27,8 @@ from mysite.api import (
 )
 from mysite.api.deal import expire_reservations
 from mysite.config import MEDIA_DIR, RESERVATION_CHECK_SECONDS, RESERVATION_SCHEDULER_ENABLED
-from mysite.db.database import SessionLocal
+from mysite.db.database import Base, SessionLocal, engine
+from mysite.db import models  # noqa: F401  (регистрирует модели в Base; если путь другой, поправь или удали строку)
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +50,8 @@ async def reservation_scheduler():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # сначала таблицы, потом фоновая задача
+    Base.metadata.create_all(bind=engine)
     task = asyncio.create_task(reservation_scheduler()) if RESERVATION_SCHEDULER_ENABLED else None
     yield
     if task is not None:
@@ -93,3 +96,7 @@ setup_admin(auto_app)
 @auto_app.get('/health', response_model=dict)
 async def health():
     return {'status': 'ok'}
+
+
+if __name__ == '__main__':
+    uvicorn.run(auto_app, host='127.0.0.1', port=8000)

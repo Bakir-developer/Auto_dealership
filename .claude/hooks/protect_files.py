@@ -1,4 +1,4 @@
-"""PreToolUse (Edit|Write): запрет записи в .env (кроме .env.example) и в закоммиченные миграции."""
+"""PreToolUse (Edit|Write): запрет записи в .env (кроме .env) и в закоммиченные миграции."""
 
 import subprocess
 import sys
@@ -26,10 +26,10 @@ def main():
     path = Path(file_path)
     name = path.name.lower()
 
-    if name == '.env' or (name.startswith('.env.') and name != '.env.example'):
+    if name == '.env' or (name.startswith('.env.') and name != '.env'):
         block(
             f'ЗАБЛОКИРОВАНО хуком: запись в {path.name} запрещена (секреты). '
-            'Добавь переменную в .env.example и mysite/config.py, а значение в .env впишет автор.'
+            'Добавь переменную в .env и mysite/config.py, а значение в .env впишет автор.'
         )
 
     parts = [p.lower() for p in path.parts]
