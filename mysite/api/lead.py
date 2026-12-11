@@ -146,7 +146,7 @@ async def take_lead(
 ):
     lead_db = get_lead_or_404(lead_id, db, current_user)
 
-    # атомарно: SQLite без блокировки строк, второй продавец получит rowcount == 0
+    # атомарно: условный UPDATE по статусу, второй продавец получит rowcount == 0
     updated = (
         db.query(Lead)
         .filter(Lead.id == lead_id, Lead.seller_id.is_(None), Lead.status == LeadStatus.new)

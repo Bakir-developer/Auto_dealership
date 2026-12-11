@@ -62,7 +62,7 @@ def count_by_status(db: Session, status_column, status_enum, *filters) -> dict:
 
 
 def sum_money_by_currency(rows) -> dict:
-    """rows — пары (currency, сумма). Суммирование в Decimal: SUM() в SQLite вернул бы float."""
+    """rows — пары (currency, сумма). Суммирование и округление — только в Decimal."""
     result = {member: Decimal('0.00') for member in Currency}
     for currency, amount in rows:
         result[currency] += amount

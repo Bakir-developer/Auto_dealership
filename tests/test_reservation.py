@@ -109,9 +109,10 @@ def test_expire_reservations_aware_naive_compare(db, make_deal, make_car):
     deal_db = reserved_deal(make_deal, make_car, past())
     db.expire_all()
     stored = db.get(Deal, deal_db.id).reserved_until
-    # SQLite возвращает naive datetime; сравнение с aware UTC не должно падать
-    assert stored.tzinfo is None
-    assert stored.replace(tzinfo=timezone.utc) < datetime.now(timezone.utc)
+    # timestamptz возвращается aware в UTC (сессия с timezone=UTC); сравнение с aware UTC не должно падать
+    assert stored.tzinfo is not None
+    assert stored.utcoffset() == timedelta(0)
+    assert stored < datetime.now(timezone.utc)
     assert expire_reservations(db) == 1
 
 

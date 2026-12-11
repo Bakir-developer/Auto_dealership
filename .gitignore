@@ -15,3 +15,6 @@ media/
 data/
 *.db-wal
 *.db-shm
+!.env.example
+certbot/
+backups/

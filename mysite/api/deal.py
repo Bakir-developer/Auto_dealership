@@ -406,7 +406,7 @@ async def reserve_deal(
     reserved_until = datetime.now(timezone.utc) + timedelta(hours=get_reservation_hours(db))
     change_deal_status(db, deal_db, DealStatus.in_progress, DealStatus.reserved, reserved_until=reserved_until)
 
-    # атомарно: SQLite без блокировки строк, второй покупатель получит rowcount == 0
+    # атомарно: условный UPDATE по статусу, второй покупатель получит rowcount == 0
     updated = (
         db.query(Car)
         .filter(Car.id == car_id, Car.status == CarStatus.available, Car.deleted_at.is_(None))

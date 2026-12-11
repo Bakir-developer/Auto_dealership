@@ -32,7 +32,7 @@ def check_brand_exists(brand_id: int, db: Session):
 
 
 def check_model_name_free(brand_id: int, model_name: str, db: Session, exclude_id: int | None = None):
-    # casefold в Python: lower()/ilike в SQLite не работают для кириллицы
+    # сравнение без учёта регистра через casefold в Python (одинаково для латиницы и кириллицы)
     name = model_name.casefold()
     for model_id, other_name in db.query(CarModel.id, CarModel.model_name).filter(CarModel.brand_id == brand_id).all():
         if model_id != exclude_id and other_name.casefold() == name:

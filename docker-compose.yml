@@ -1,27 +1,50 @@
+# Продакшн. На сервере в .env задать COMPOSE_FILE=docker-compose.yml,
+# чтобы docker-compose.override.yml (локальная разработка) не подхватывался.
+# Значения ${...} берутся из .env; в контейнеры попадают только перечисленные ниже переменные.
+name: auto_salon
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-app-env: &app-env
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+  SECRET_KEY: ${SECRET_KEY:?задайте SECRET_KEY в .env}
+  ALGORITHM: ${ALGORITHM:-HS256}
+  ACCESS_EXPIRE_TOKEN: ${ACCESS_EXPIRE_TOKEN:-15}
+  REFRESH_EXPIRE_TOKEN: ${REFRESH_EXPIRE_TOKEN:-7}
+  SALON_TIMEZONE: ${SALON_TIMEZONE:-Asia/Bishkek}
+  MEDIA_DIR: /app/media
+  RESERVATION_CHECK_SECONDS: ${RESERVATION_CHECK_SECONDS:-60}
+  RESERVATION_SCHEDULER_ENABLED: ${RESERVATION_SCHEDULER_ENABLED:-true}
+  DOCS_ENABLED: ${DOCS_ENABLED:-false}
+
 services:
   db:
-    image: postgres:16
-    restart: always
+    image: postgres:16-alpine
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER:?задайте POSTGRES_USER в .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?задайте POSTGRES_PASSWORD в .env}
+      POSTGRES_DB: ${POSTGRES_DB:?задайте POSTGRES_DB в .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 10
+    logging: *default-logging
 
   fast_web:
     build: .
-    restart: always
-    command: sh -c "alembic upgrade head && uvicorn main:auto_app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*'"
-    env_file: .env
+    restart: unless-stopped
     environment:
-      MEDIA_DIR: /app/media
-      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      <<: *app-env
+      # uvicorn доверяет X-Forwarded-* только nginx (фиксированный адрес ниже), а не клиенту или шлюзу docker
+      FORWARDED_ALLOW_IPS: 172.28.0.10
     volumes:
       - ./media:/app/media
     expose:
@@ -29,16 +52,68 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    logging: *default-logging
+
+  # первый администратор: docker compose run --rm seed
+  # ADMIN_* передаются только сюда и не живут в окружении работающего fast_web
+  seed:
+    build: .
+    profiles: ["tools"]
+    environment:
+      <<: *app-env
+      RESERVATION_SCHEDULER_ENABLED: "false"
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PHONE: ${ADMIN_PHONE:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    volumes:
+      - ./media:/app/media
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["python", "-m", "mysite.seed"]
 
   nginx:
     build: ./nginx
-    restart: always
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
     ports:
       - "80:80"
+      - "443:443"
     volumes:
       - ./media:/app/media:ro
+      - ./certbot/conf:/etc/letsencrypt:ro
+      - ./certbot/www:/var/www/certbot:ro
+    networks:
+      default:
+        ipv4_address: 172.28.0.10
     depends_on:
-      - fast_web
+      fast_web:
+        condition: service_healthy
+    # раз в 6 часов перечитывает конфиг, чтобы подхватить обновлённый certbot сертификат
+    command: >
+      /bin/sh -c "while :; do sleep 6h & wait $${!}; nginx -s reload; done &
+      exec /docker-entrypoint.sh nginx -g 'daemon off;'"
+    logging: *default-logging
+
+  certbot:
+    image: certbot/certbot:v5.11.0
+    restart: unless-stopped
+    volumes:
+      - ./certbot/conf:/etc/letsencrypt
+      - ./certbot/www:/var/www/certbot
+    # продление проверяется каждые 12 часов; certbot обновляет только сертификаты, которым < 30 дней
+    entrypoint: >
+      /bin/sh -c "trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot --quiet;
+      sleep 12h & wait $${!}; done"
+    logging: *default-logging
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
 
 volumes:
   pgdata:

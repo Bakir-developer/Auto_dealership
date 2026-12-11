@@ -3,7 +3,10 @@ from datetime import time
 from decimal import Decimal
 
 # Переменные окружения нужно выставить ДО импорта приложения (config читается при импорте).
-TEST_DATABASE_URL = os.getenv('TEST_DATABASE_URL', 'sqlite:///./test_auto_salon.db')
+# Тестовый PostgreSQL поднимается через docker-compose.test.yml (порт 5433).
+TEST_DATABASE_URL = os.getenv(
+    'TEST_DATABASE_URL', 'postgresql+psycopg://postgres:postgres@localhost:5433/auto_salon_test'
+)
 assert 'test' in TEST_DATABASE_URL, 'TEST_DATABASE_URL должен указывать на тестовую БД'
 os.environ['DATABASE_URL'] = TEST_DATABASE_URL
 os.environ['RESERVATION_SCHEDULER_ENABLED'] = 'false'
@@ -11,7 +14,6 @@ os.environ['SECRET_KEY'] = 'test-secret-key-for-pytest-only-0123456789'
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import event  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
 
 from main import auto_app  # noqa: E402
@@ -62,17 +64,6 @@ from mysite.db.models import (  # noqa: E402
 TestingSessionLocal = sessionmaker(bind=engine)
 
 
-# Обходной путь для pysqlite: иначе SAVEPOINT/ROLLBACK не изолируют тесты (commit в тесте реально пишет в файл).
-@event.listens_for(engine, 'connect')
-def _disable_pysqlite_autobegin(dbapi_connection, connection_record):
-    dbapi_connection.isolation_level = None
-
-
-@event.listens_for(engine, 'begin')
-def _emit_begin(connection):
-    connection.exec_driver_sql('BEGIN')
-
-
 PASSWORD = 'pass12345'
 
 
@@ -106,6 +97,7 @@ def create_tables():
 
 @pytest.fixture
 def db():
+    # внешняя транзакция откатывается после теста; commit() в коде фиксирует только SAVEPOINT
     connection = engine.connect()
     transaction = connection.begin()
     session = TestingSessionLocal(bind=connection, join_transaction_mode='create_savepoint')

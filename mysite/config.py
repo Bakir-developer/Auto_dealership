@@ -4,12 +4,8 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-import os
+DATABASE_URL = os.getenv('DATABASE_URL', 'postgresql+psycopg://postgres:postgres@localhost:5432/auto_salon')
 
-DATABASE_URL = os.getenv(
-    'DATABASE_URL',
-    'postgresql+psycopg2://postgres:YOUR_PASSWORD@localhost:5432/auto_dealership',
-)
 SECRET_KEY = os.getenv('SECRET_KEY')
 ALGORITHM = os.getenv('ALGORITHM', 'HS256')
 ACCESS_EXPIRE_TOKEN = int(os.getenv('ACCESS_EXPIRE_TOKEN', 15))
@@ -26,3 +22,6 @@ MEDIA_DIR = os.getenv('MEDIA_DIR', 'media')
 
 RESERVATION_CHECK_SECONDS = max(int(os.getenv('RESERVATION_CHECK_SECONDS', 60)), 5)
 RESERVATION_SCHEDULER_ENABLED = os.getenv('RESERVATION_SCHEDULER_ENABLED', 'true').lower() == 'true'
+
+# /docs, /redoc и /openapi.json; по умолчанию выключены, для разработки DOCS_ENABLED=true
+DOCS_ENABLED = os.getenv('DOCS_ENABLED', 'false').lower() == 'true'

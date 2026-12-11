@@ -257,7 +257,7 @@ async def take_trade_in(
 ):
     trade_in_db = get_trade_in_or_404(trade_in_id, db, current_user)
 
-    # атомарно: SQLite без блокировки строк, второй продавец получит rowcount == 0
+    # атомарно: условный UPDATE по статусу, второй продавец получит rowcount == 0
     client_id = trade_in_db.client_id
     change_trade_in_status(
         db,

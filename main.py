@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager, suppress
+
 import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -26,9 +27,9 @@ from mysite.api import (
     user,
 )
 from mysite.api.deal import expire_reservations
-from mysite.config import MEDIA_DIR, RESERVATION_CHECK_SECONDS, RESERVATION_SCHEDULER_ENABLED
-from mysite.db.database import Base, SessionLocal, engine
+from mysite.config import DOCS_ENABLED, MEDIA_DIR, RESERVATION_CHECK_SECONDS, RESERVATION_SCHEDULER_ENABLED
 from mysite.db import models  # noqa: F401  (регистрирует модели в Base; если путь другой, поправь или удали строку)
+from mysite.db.database import Base, SessionLocal, engine
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +61,13 @@ async def lifespan(app: FastAPI):
             await task
 
 
-auto_app = FastAPI(title='FastAPI Auto Salon', lifespan=lifespan)
+auto_app = FastAPI(
+    title='FastAPI Auto Salon',
+    lifespan=lifespan,
+    docs_url='/docs' if DOCS_ENABLED else None,
+    redoc_url='/redoc' if DOCS_ENABLED else None,
+    openapi_url='/openapi.json' if DOCS_ENABLED else None,
+)
 auto_app.add_middleware(
     CORSMiddleware,
     allow_origins=['http://localhost:3000'],

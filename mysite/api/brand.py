@@ -22,7 +22,7 @@ def get_brand_or_404(brand_id: int, db: Session) -> Brand:
 
 
 def check_brand_name_free(brand_name: str, db: Session, exclude_id: int | None = None):
-    # casefold в Python: lower()/ilike в SQLite не работают для кириллицы
+    # сравнение без учёта регистра через casefold в Python (одинаково для латиницы и кириллицы)
     name = brand_name.casefold()
     for brand_id, other_name in db.query(Brand.id, Brand.brand_name).all():
         if brand_id != exclude_id and other_name.casefold() == name:

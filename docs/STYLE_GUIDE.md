@@ -18,15 +18,20 @@
 Auto_salon/
 ├── main.py                  # FastAPI-приложение (в корне)
 ├── alembic.ini              # в корне
-├── migrations/
+├── alembic/
 │   ├── env.py               # from mysite.db.models import *; target_metadata = Base.metadata
 │   └── versions/
-├── Dockerfile
-├── docker-compose.yml       # сервисы: fast_web (том с auto_salon.db), nginx
+├── Dockerfile               # python:3.12-slim, пользователь app, HEALTHCHECK
+├── docker/entrypoint.sh     # ждёт БД -> alembic upgrade head -> uvicorn
+├── docker-compose.yml       # прод: db (postgres:16-alpine), fast_web, nginx, certbot
+├── docker-compose.override.yml  # локальная разработка (--reload, порты 8000/5432)
+├── docker-compose.test.yml  # PostgreSQL для pytest (порт 5433, tmpfs)
 ├── nginx/
 │   ├── Dockerfile
-│   └── nginx.conf
-├── requirements.txt
+│   └── templates/default.conf.template  # ${DOMAIN}, HTTPS, редирект 80 -> 443
+├── scripts/                 # init-letsencrypt.sh, backup_db.sh
+├── requirements.txt         # только прод-зависимости
+├── requirements-dev.txt     # -r requirements.txt + pytest, httpx, black, isort, flake8
 ├── .env                     # НЕ в git
 ├── .env.example             # в git, без реальных секретов
 ├── .gitignore
@@ -66,7 +71,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-DATABASE_URL = os.getenv('DATABASE_URL', 'sqlite:///./auto_salon.db')
+DATABASE_URL = os.getenv('DATABASE_URL', 'postgresql+psycopg://postgres:postgres@localhost:5432/auto_salon')
 
 SECRET_KEY = os.getenv('SECRET_KEY')
 ALGORITHM = os.getenv('ALGORITHM', 'HS256')
@@ -82,26 +87,24 @@ SALON_TIMEZONE = os.getenv('SALON_TIMEZONE', 'Asia/Bishkek')
 
 ## 3. db/database.py
 
-Синхронный SQLAlchemy 2.x, база SQLite (`sqlite:///./auto_salon.db`). Для SQLite обязательны
-`check_same_thread=False` и `PRAGMA foreign_keys=ON` (иначе FK не проверяются). `get_db` объявлен **ОДИН раз здесь** и импортируется
-во все роутеры (в старых проектах он копировался в каждый файл — так больше не делаем).
+Синхронный SQLAlchemy 2.x, база PostgreSQL 16 (драйвер psycopg 3, `postgresql+psycopg://`).
+`timezone=UTC` для сессии — timestamptz всегда возвращается в UTC. `get_db` объявлен **ОДИН раз здесь**
+и импортируется во все роутеры (в старых проектах он копировался в каждый файл — так больше не делаем).
 
 ```python
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from mysite.config import DATABASE_URL
 
-engine = create_engine(DATABASE_URL, connect_args={'check_same_thread': False})
+engine = create_engine(
+    DATABASE_URL,
+    pool_pre_ping=True,
+    pool_size=5,
+    max_overflow=10,
+    connect_args={'options': '-c timezone=UTC'},
+)
 SessionLocal = sessionmaker(bind=engine)
-
-
-@event.listens_for(engine, 'connect')
-def set_sqlite_pragma(dbapi_connection, connection_record):
-    cursor = dbapi_connection.cursor()
-    cursor.execute('PRAGMA foreign_keys=ON')
-    cursor.execute('PRAGMA busy_timeout=5000')
-    cursor.close()
 
 
 class Base(DeclarativeBase):
@@ -188,10 +191,9 @@ class UserProfile(Base):
 - Проценты — `Numeric(5, 2)`.
 - Enum-поле — `mapped_column(Enum(CarStatus), default=CarStatus.available)`.
 - Время — `DateTime(timezone=True)`, хранится в UTC. Создание — `server_default=func.now()`;
-  изменения — `onupdate=func.now()`. SQLite не хранит часовой пояс и возвращает naive datetime —
-  перед сравнением с `datetime.now(timezone.utc)` приводить: `value.replace(tzinfo=timezone.utc)`.
-  При записи SQLite отбрасывает tzinfo без перевода в UTC — входящие aware datetime приводить
-  `value.astimezone(timezone.utc)` до записи; naive от клиента — 422.
+  изменения — `onupdate=func.now()`. Из PostgreSQL приходит aware datetime в UTC; входящие aware
+  datetime приводить `value.astimezone(timezone.utc)` до записи; naive от клиента — 422.
+- Boolean с `server_default` — `sa.true()` / `sa.false()`.
 - JSON-поля — `JSON` (не `JSONB`).
 - Деньги в коде — только `Decimal` (`Decimal('0.01')`, `quantize`), никаких `float`.
 - Python-код использует `datetime.now(timezone.utc)`, а не `utcnow()`.
@@ -539,24 +541,32 @@ def setup_admin(app: FastAPI):
 
 ## 11. Alembic
 
-- `alembic.ini` и `migrations/` в корне.
-- `migrations/env.py`: `from mysite.db.models import *` и `target_metadata = Base.metadata`;
+- `alembic.ini` и `alembic/` в корне (папки `migrations/` больше нет).
+- `alembic/env.py`: `from mysite.db.models import *` и `target_metadata = Base.metadata`;
   URL берётся из `mysite.config.DATABASE_URL` (`config.set_main_option('sqlalchemy.url', DATABASE_URL)`),
   а не хардкодится в `alembic.ini`.
 - Сообщения миграций осмысленные: `alembic revision --autogenerate -m "create car tables"`.
 - Закоммиченные миграции не редактируются — только новая миграция поверх.
+- Enum в PostgreSQL — отдельные типы: в `downgrade` после `drop_table` удалять их
+  `sa.Enum(name='...').drop(op.get_bind(), checkfirst=True)`.
 
 ---
 
 ## 12. Docker / nginx
 
-- `Dockerfile`: `FROM python:3.12`, `ENV PYTHONUNBUFFERED=1`, `WORKDIR /app`,
-  `COPY requirements.txt`, `pip install -r requirements.txt`, `COPY . /app/`.
-- `docker-compose.yml`: `fast_web` (uvicorn main:auto_app, env_file .env,
-  `DATABASE_URL=sqlite:////app/data/auto_salon.db` в environment, bind-mount `./data:/app/data`),
-  `nginx` (build ./nginx, порт 80). Отдельного сервиса БД нет. uvicorn — без `--workers`.
-- `nginx/Dockerfile`: `FROM nginx:latest` + `COPY nginx.conf /etc/nginx/conf.d/default.conf`.
-- `nginx/nginx.conf`: `proxy_pass http://fast_web:8000`, `location /static/`, `location /media/`.
+- `Dockerfile`: `FROM python:3.12-slim`, `PYTHONDONTWRITEBYTECODE=1`, `PYTHONUNBUFFERED=1`,
+  непривилегированный пользователь `app` (uid 1000), `HEALTHCHECK` на `/health`,
+  код принадлежит root (писать можно только в `/app/media`),
+  `ENTRYPOINT sh docker/entrypoint.sh` (ждёт БД -> `alembic upgrade head`), `CMD uvicorn main:auto_app`.
+- `docker-compose.yml` (прод): `db` (postgres:16-alpine, volume `pgdata`, порт наружу не публикуется),
+  `fast_web` (переменные явно в `environment`, без `env_file`; `DATABASE_URL` из `POSTGRES_*`, `./media`,
+  только `expose: 8000`, `FORWARDED_ALLOW_IPS` = фиксированный адрес nginx), `seed` (profile tools, `ADMIN_*` только здесь),
+  `nginx` (порты 80/443, шаблон с `${DOMAIN}`), `certbot` (renew каждые 12 ч).
+  uvicorn — без `--workers` (в lifespan работает `reservation_scheduler`).
+- `nginx/Dockerfile`: `FROM nginx:1.27-alpine` + `COPY templates/default.conf.template /etc/nginx/templates/`.
+- `nginx/templates/default.conf.template`: 80 -> 443 (кроме `/.well-known/acme-challenge/`), TLS 1.2/1.3,
+  HSTS, gzip, `location /media/`, `proxy_pass http://fast_web:8000`.
+- Деплой — `docs/DEPLOY.md`.
 
 ---
 

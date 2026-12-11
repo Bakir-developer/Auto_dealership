@@ -352,3 +352,23 @@ def downgrade() -> None:
     op.drop_table('salon_settings')
     op.drop_table('brand')
     # ### end Alembic commands ###
+    # в PostgreSQL Enum — отдельные типы, drop_table их не удаляет
+    bind = op.get_bind()
+    for enum_name in (
+        'userrole',
+        'notificationtype',
+        'currency',
+        'tradeinstatus',
+        'bodytype',
+        'fueltype',
+        'transmission',
+        'drivetype',
+        'steering',
+        'carcondition',
+        'carstatus',
+        'dealstatus',
+        'leadtype',
+        'leadstatus',
+        'discountstatus',
+    ):
+        sa.Enum(name=enum_name).drop(bind, checkfirst=True)

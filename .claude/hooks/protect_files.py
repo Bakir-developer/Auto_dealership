@@ -33,7 +33,9 @@ def main():
         )
 
     parts = [p.lower() for p in path.parts]
-    in_versions = any(parts[i] == 'migrations' and parts[i + 1] == 'versions' for i in range(len(parts) - 1))
+    in_versions = any(
+        parts[i] in ('alembic', 'migrations') and parts[i + 1] == 'versions' for i in range(len(parts) - 1)
+    )
     if in_versions and path.exists() and is_tracked_by_git(path):
         block(
             f'ЗАБЛОКИРОВАНО хуком: {path.name} — закоммиченная миграция, её нельзя менять. '

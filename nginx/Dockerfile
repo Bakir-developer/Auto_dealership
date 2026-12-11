@@ -1,3 +1,5 @@
-FROM nginx:latest
+FROM nginx:1.27-alpine
 
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+# шаблон: при старте envsubst подставляет ${DOMAIN} и пишет /etc/nginx/conf.d/default.conf
+RUN rm -f /etc/nginx/conf.d/default.conf
+COPY templates/default.conf.template /etc/nginx/templates/default.conf.template

@@ -1,0 +1,22 @@
+# Отдельный PostgreSQL для pytest: порт 5433, данные в tmpfs (после остановки ничего не остаётся).
+# Запуск: docker compose -f docker-compose.test.yml up -d
+# Если 5433 занят: TEST_DB_PORT=5435 docker compose ... и TEST_DATABASE_URL с этим портом.
+# Остановка: docker compose -f docker-compose.test.yml down
+name: auto_salon_test
+
+services:
+  db_test:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: auto_salon_test
+    ports:
+      - "127.0.0.1:${TEST_DB_PORT:-5433}:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d auto_salon_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
